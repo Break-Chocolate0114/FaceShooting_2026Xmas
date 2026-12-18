@@ -44,6 +44,7 @@ let cropOffset = { x: 0, y: 0 };
 let dragStart;
 let resolveNickname;
 let accessGranted = false;
+let firebaseReadyPromise;
 
 const isLocalPreview = ["localhost", "127.0.0.1"].includes(location.hostname);
 const isConfigured = ["apiKey", "authDomain", "projectId", "appId"].every(key =>
@@ -111,6 +112,20 @@ async function grantEventAccess(rawCode) {
   return true;
 }
 
+async function ensureFirebaseReady() {
+  if (!firebaseReadyPromise) {
+    firebaseReadyPromise = (async () => {
+      await loadFirebaseSdk();
+      const app = initializeApp(firebaseConfig);
+      auth = getAuth(app);
+      db = getFirestore(app);
+      await ensureUser();
+    })();
+  }
+  try { await firebaseReadyPromise; }
+  catch (error) { firebaseReadyPromise = null; throw error; }
+}
+
 async function checkGate() {
   if (!isConfigured) {
     if (isLocalPreview) {
@@ -122,16 +137,15 @@ async function checkGate() {
     gateMessage.textContent = "Firebase の Web 設定値が未設定です。管理者に連絡してください。";
     return;
   }
-  await loadFirebaseSdk();
-  const app = initializeApp(firebaseConfig);
-  auth = getAuth(app);
-  db = getFirestore(app);
-  await ensureUser();
   const rawCode = new URLSearchParams(location.hash.slice(1)).get("eventAccess");
+  gateMessage.textContent = rawCode ? "入場QRを確認しています…" : "入場状態を確認しています…";
+  await ensureFirebaseReady();
   let allowed = await hasEventAccess();
   if (allowed && rawCode) removeCodeFromUrl();
   if (!allowed && rawCode) allowed = await grantEventAccess(rawCode);
   if (!allowed) {
+    accessGranted = false;
+    startButton.hidden = true;
     gateMessage.textContent = rawCode
       ? "この入場QRは無効です。会場にある最新のQRを読み取ってください。"
       : "会場にある入場QRをスマートフォンの標準カメラで読み取ってください。";
@@ -403,4 +417,10 @@ faceConfirm.addEventListener("click", () => {
 
 window.FaceShootingBridge = { requestMotion, openFaceCapture, submitScore, loadLeaderboard, getAccessState: () => accessGranted, unityInstance: null };
 startButton.addEventListener("click", async () => { await requestMotion(); loadUnity(); });
-checkGate().catch(showError);
+let gateCheckQueue = Promise.resolve();
+function queueGateCheck() {
+  gateCheckQueue = gateCheckQueue.then(checkGate, checkGate).catch(showError);
+}
+window.addEventListener("hashchange", queueGateCheck);
+window.addEventListener("pageshow", event => { if (event.persisted) queueGateCheck(); });
+queueGateCheck();
