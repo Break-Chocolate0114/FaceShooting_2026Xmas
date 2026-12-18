@@ -1,0 +1,406 @@
+import { firebaseConfig, eventId, rulesetVersion } from "./firebase-config.js";
+
+let initializeApp, getAuth, onAuthStateChanged, signInAnonymously;
+let getFirestore, doc, getDoc, setDoc, serverTimestamp, collection, addDoc, query, where, orderBy, limit, getDocs;
+
+async function loadFirebaseSdk() {
+  const [app, authSdk, firestoreSdk] = await Promise.all([
+    import("https://www.gstatic.com/firebasejs/12.10.0/firebase-app.js"),
+    import("https://www.gstatic.com/firebasejs/12.10.0/firebase-auth.js"),
+    import("https://www.gstatic.com/firebasejs/12.10.0/firebase-firestore.js")
+  ]);
+  ({ initializeApp } = app);
+  ({ getAuth, onAuthStateChanged, signInAnonymously } = authSdk);
+  ({ getFirestore, doc, getDoc, setDoc, serverTimestamp, collection, addDoc, query, where, orderBy, limit, getDocs } = firestoreSdk);
+}
+
+const gate = document.querySelector("#gate");
+const game = document.querySelector("#game");
+const gateMessage = document.querySelector("#gate-message");
+const startButton = document.querySelector("#start-button");
+const loading = document.querySelector("#loading");
+const progress = document.querySelector("#progress");
+const canvas = document.querySelector("#unity-canvas");
+const faceModal = document.querySelector("#face-modal");
+const cropCanvas = document.querySelector("#crop-canvas");
+const cropContext = cropCanvas.getContext("2d");
+const cropZoom = document.querySelector("#crop-zoom");
+const cropRotation = document.querySelector("#crop-rotation");
+const faceError = document.querySelector("#face-error");
+const faceConfirm = document.querySelector("#face-confirm");
+const captureInput = document.querySelector("#capture-input");
+const photoInput = document.querySelector("#photo-input");
+const nicknameModal = document.querySelector("#nickname-modal");
+const nicknameInput = document.querySelector("#nickname-input");
+
+let auth;
+let db;
+let currentUser;
+let unityInstance;
+let motionBase;
+let motionListenerAttached = false;
+let faceImage;
+let cropOffset = { x: 0, y: 0 };
+let dragStart;
+let resolveNickname;
+let accessGranted = false;
+
+const isLocalPreview = ["localhost", "127.0.0.1"].includes(location.hostname);
+const isConfigured = ["apiKey", "authDomain", "projectId", "appId"].every(key =>
+  firebaseConfig[key] && firebaseConfig[key] !== "REPLACE_ME");
+
+function notifyUnity(method, value) {
+  if (unityInstance) unityInstance.SendMessage("FaceShootingApp", method, value);
+}
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function showError(error) {
+  const message = errorMessage(error);
+  if (unityInstance) notifyUnity("OnBridgeError", message);
+  else gateMessage.textContent = message;
+}
+
+function removeCodeFromUrl() {
+  const url = new URL(location.href);
+  const params = new URLSearchParams(url.hash.slice(1));
+  params.delete("eventAccess");
+  url.hash = params.toString();
+  history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+async function sha256(value) {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function ensureUser() {
+  const existing = await new Promise((resolve, reject) => {
+    let unsubscribe;
+    unsubscribe = onAuthStateChanged(auth, user => {
+      queueMicrotask(() => unsubscribe?.());
+      resolve(user);
+    }, reject);
+  });
+  currentUser = existing ?? (await signInAnonymously(auth)).user;
+  return currentUser;
+}
+
+async function activeCode(codeHash) {
+  const snapshot = await getDoc(doc(db, "eventAccessCodes", codeHash));
+  return snapshot.exists() && snapshot.data().active === true;
+}
+
+async function hasEventAccess() {
+  const grant = await getDoc(doc(db, "eventAccessGrants", currentUser.uid));
+  return grant.exists() && typeof grant.data().codeHash === "string" && await activeCode(grant.data().codeHash);
+}
+
+async function grantEventAccess(rawCode) {
+  if (rawCode.length < 32 || rawCode.length > 128) return false;
+  const codeHash = await sha256(rawCode);
+  if (!(await activeCode(codeHash))) return false;
+  const grantRef = doc(db, "eventAccessGrants", currentUser.uid);
+  const previous = await getDoc(grantRef);
+  if (previous.exists()) return previous.data().codeHash === codeHash;
+  await setDoc(grantRef, { codeHash, grantedAt: serverTimestamp() });
+  removeCodeFromUrl();
+  return true;
+}
+
+async function checkGate() {
+  if (!isConfigured) {
+    if (isLocalPreview) {
+      gateMessage.textContent = "ローカル試作モードです。ランキングへの接続はありません。";
+      accessGranted = true;
+      startButton.hidden = false;
+      return;
+    }
+    gateMessage.textContent = "Firebase の Web 設定値が未設定です。管理者に連絡してください。";
+    return;
+  }
+  await loadFirebaseSdk();
+  const app = initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  db = getFirestore(app);
+  await ensureUser();
+  const rawCode = new URLSearchParams(location.hash.slice(1)).get("eventAccess");
+  let allowed = await hasEventAccess();
+  if (allowed && rawCode) removeCodeFromUrl();
+  if (!allowed && rawCode) allowed = await grantEventAccess(rawCode);
+  if (!allowed) {
+    gateMessage.textContent = rawCode
+      ? "この入場QRは無効です。会場にある最新のQRを読み取ってください。"
+      : "会場にある入場QRをスマートフォンの標準カメラで読み取ってください。";
+    return;
+  }
+  accessGranted = true;
+  gateMessage.textContent = "入場できました。立ち止まって周囲を確認してから始めてください。";
+  startButton.hidden = false;
+}
+
+function normalizeAngle(degrees) {
+  return ((degrees + 180) % 360 + 360) % 360 - 180;
+}
+
+function onOrientation(event) {
+  if (event.alpha == null || event.beta == null) return;
+  if (!motionBase) motionBase = { yaw: event.alpha, pitch: event.beta };
+  const yaw = normalizeAngle(event.alpha - motionBase.yaw);
+  const pitch = Math.max(-90, Math.min(90, event.beta - motionBase.pitch));
+  notifyUnity("OnMotionUpdate", `${yaw.toFixed(2)},${pitch.toFixed(2)}`);
+}
+
+async function requestMotion() {
+  try {
+    if (!window.DeviceOrientationEvent) throw new Error("端末の向きが使えません。タッチ操作で遊べます。");
+    if (typeof DeviceOrientationEvent.requestPermission === "function") {
+      const result = await DeviceOrientationEvent.requestPermission();
+      if (result !== "granted") throw new Error("動きの利用が許可されませんでした。タッチ操作で遊べます。");
+    }
+    motionBase = null;
+    if (!motionListenerAttached) {
+      window.addEventListener("deviceorientation", onOrientation);
+      motionListenerAttached = true;
+    }
+    return true;
+  } catch (error) {
+    showError(error);
+    return false;
+  }
+}
+
+function loadUnity() {
+  gate.hidden = true;
+  game.hidden = false;
+  const script = document.createElement("script");
+  script.src = window.FaceShootingUnityBuild.loaderUrl;
+  script.onload = async () => {
+    try {
+      const config = window.FaceShootingUnityBuild;
+      unityInstance = await createUnityInstance(canvas, {
+        dataUrl: config.dataUrl,
+        frameworkUrl: config.frameworkUrl,
+        codeUrl: config.codeUrl,
+        streamingAssetsUrl: config.streamingAssetsUrl,
+        companyName: config.companyName,
+        productName: config.productName,
+        productVersion: config.productVersion,
+        devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2)
+      }, fraction => { progress.textContent = `${Math.round(fraction * 100)}%`; });
+      loading.hidden = true;
+      window.FaceShootingBridge.unityInstance = unityInstance;
+    } catch (error) {
+      loading.textContent = `読み込みに失敗しました: ${errorMessage(error)}`;
+    }
+  };
+  script.onerror = () => { loading.textContent = "ゲームの読み込みに失敗しました。"; };
+  document.body.appendChild(script);
+}
+
+function scoreCollection() {
+  return collection(db, "events", eventId, "rulesets", rulesetVersion, "scores");
+}
+
+function validateScore(result) {
+  const nickname = String(result.nickname ?? "").trim();
+  if (nickname.length < 1 || nickname.length > 12 || /[\r\n<>]/u.test(nickname)) throw new Error("名前は1〜12文字で入力してください。");
+  const score = Number(result.score);
+  const clearedStages = Number(result.clearedStages);
+  const elapsedMs = Number(result.elapsedMs);
+  const controlMode = result.controlMode;
+  if (!Number.isSafeInteger(score) || score < 0 || score > 1000000) throw new Error("スコアが正しくありません。");
+  if (!Number.isSafeInteger(clearedStages) || clearedStages < 0 || clearedStages > 3) throw new Error("ステージ数が正しくありません。");
+  if (!Number.isSafeInteger(elapsedMs) || elapsedMs < 0 || elapsedMs > 110000) throw new Error("プレイ時間が正しくありません。");
+  if (controlMode !== "motion" && controlMode !== "touch") throw new Error("操作モードが正しくありません。");
+  return { nickname, score, clearedStages, elapsedMs, controlMode };
+}
+
+async function submitScore(json) {
+  try {
+    if (!db || !currentUser || !(await hasEventAccess())) throw new Error("会場QRから入場してください。");
+    const payload = JSON.parse(json);
+    if (!String(payload.nickname ?? "").trim()) {
+      const nickname = await askNickname();
+      if (nickname === null) { notifyUnity("OnBridgeError", "ランキング登録を取り消しました。"); return; }
+      payload.nickname = nickname;
+    }
+    const result = validateScore(payload);
+    const record = await addDoc(scoreCollection(), { ...result, createdAt: serverTimestamp() });
+    notifyUnity("OnScoreSubmitted", JSON.stringify({ ok: true, id: record.id }));
+  } catch (error) { showError(error); }
+}
+
+function askNickname() {
+  if (resolveNickname) return Promise.reject(new Error("名前の入力中です。"));
+  nicknameInput.value = "";
+  nicknameModal.hidden = false;
+  nicknameInput.focus();
+  return new Promise(resolve => { resolveNickname = resolve; });
+}
+
+function closeNickname(value) {
+  nicknameModal.hidden = true;
+  const resolve = resolveNickname;
+  resolveNickname = null;
+  resolve?.(value);
+}
+
+document.querySelector("#nickname-cancel").addEventListener("click", () => closeNickname(null));
+document.querySelector("#nickname-confirm").addEventListener("click", () => {
+  const name = nicknameInput.value.trim();
+  if (name.length === 0) { nicknameInput.focus(); return; }
+  closeNickname(name);
+});
+nicknameInput.addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.isComposing) document.querySelector("#nickname-confirm").click();
+});
+
+async function loadLeaderboard(controlMode) {
+  try {
+    if (!db || !currentUser || !(await hasEventAccess())) throw new Error("会場QRから入場してください。");
+    if (controlMode !== "motion" && controlMode !== "touch") throw new Error("操作モードが正しくありません。");
+    const result = await getDocs(query(scoreCollection(),
+      where("controlMode", "==", controlMode),
+      orderBy("score", "desc"),
+      orderBy("clearedStages", "desc"),
+      orderBy("elapsedMs", "asc"),
+      orderBy("createdAt", "asc"),
+      limit(20)));
+    const records = result.docs.map(item => ({ id: item.id, ...item.data(), createdAt: item.data().createdAt?.toDate?.().toISOString() ?? "" }));
+    notifyUnity("OnLeaderboardLoaded", JSON.stringify(records));
+  } catch (error) { showError(error); }
+}
+
+const CROP_WIDTH = 256;
+const CROP_HEIGHT = 320;
+
+function setFaceError(message = "") {
+  faceError.textContent = message;
+  faceError.hidden = !message;
+}
+
+function faceTransform() {
+  const radians = Number(cropRotation.value) * Math.PI / 180;
+  const cosine = Math.cos(radians);
+  const sine = Math.sin(radians);
+  // The ellipse must remain entirely inside the photo, even after rotation or dragging.
+  const reachX = Math.hypot(121 * cosine, 153 * sine);
+  const reachY = Math.hypot(121 * sine, 153 * cosine);
+  const scale = Math.max(2 * reachX / faceImage.width, 2 * reachY / faceImage.height) * Number(cropZoom.value);
+  const maxLocalX = Math.max(0, faceImage.width * scale / 2 - reachX);
+  const maxLocalY = Math.max(0, faceImage.height * scale / 2 - reachY);
+  const localX = Math.max(-maxLocalX, Math.min(maxLocalX, cosine * cropOffset.x + sine * cropOffset.y));
+  const localY = Math.max(-maxLocalY, Math.min(maxLocalY, -sine * cropOffset.x + cosine * cropOffset.y));
+  cropOffset.x = cosine * localX - sine * localY;
+  cropOffset.y = sine * localX + cosine * localY;
+  return { radians, scale };
+}
+
+function renderCrop(context) {
+  const { width, height } = context.canvas;
+  context.clearRect(0, 0, width, height);
+  if (!faceImage) return;
+  const { radians, scale } = faceTransform();
+  context.save();
+  context.scale(width / CROP_WIDTH, height / CROP_HEIGHT);
+  context.beginPath();
+  context.ellipse(128, 160, 121, 153, 0, 0, Math.PI * 2);
+  context.clip();
+  context.translate(128 + cropOffset.x, 160 + cropOffset.y);
+  context.rotate(radians);
+  context.scale(scale, scale);
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(faceImage, -faceImage.width / 2, -faceImage.height / 2);
+  context.restore();
+}
+
+function drawCrop() { renderCrop(cropContext); }
+
+async function loadFace(file) {
+  if (!file) return;
+  if (file.size > 12 * 1024 * 1024) { setFaceError("12MB以下の写真を選んでください。"); return; }
+  try {
+    setFaceError();
+    let decoded;
+    if (typeof createImageBitmap === "function") {
+      try { decoded = await createImageBitmap(file); }
+      catch { decoded = await loadImageElement(file); }
+    } else {
+      decoded = await loadImageElement(file);
+    }
+    faceImage?.close?.();
+    faceImage = decoded;
+    cropOffset = { x: 0, y: 0 };
+    cropZoom.value = "1";
+    cropRotation.value = "0";
+    faceConfirm.disabled = false;
+    drawCrop();
+  } catch (error) { setFaceError(errorMessage(error)); }
+}
+
+function loadImageElement(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => { URL.revokeObjectURL(url); resolve(image); };
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error("写真を開けませんでした。")); };
+    image.src = url;
+  });
+}
+
+function openFaceCapture() {
+  faceModal.hidden = false;
+  setFaceError();
+  drawCrop();
+}
+
+document.querySelector("#capture-button").addEventListener("click", () => { captureInput.value = ""; captureInput.click(); });
+document.querySelector("#photo-button").addEventListener("click", () => { photoInput.value = ""; photoInput.click(); });
+captureInput.addEventListener("change", () => loadFace(captureInput.files?.[0]));
+photoInput.addEventListener("change", () => loadFace(photoInput.files?.[0]));
+cropZoom.addEventListener("input", drawCrop);
+cropRotation.addEventListener("input", drawCrop);
+document.querySelector("#crop-reset").addEventListener("click", () => {
+  cropOffset = { x: 0, y: 0 };
+  cropZoom.value = "1";
+  cropRotation.value = "0";
+  drawCrop();
+});
+cropCanvas.addEventListener("pointerdown", event => { dragStart = { x: event.clientX, y: event.clientY, offsetX: cropOffset.x, offsetY: cropOffset.y }; cropCanvas.setPointerCapture(event.pointerId); });
+cropCanvas.addEventListener("pointermove", event => {
+  if (!dragStart) return;
+  const bounds = cropCanvas.getBoundingClientRect();
+  cropOffset.x = dragStart.offsetX + (event.clientX - dragStart.x) * CROP_WIDTH / bounds.width;
+  cropOffset.y = dragStart.offsetY + (event.clientY - dragStart.y) * CROP_HEIGHT / bounds.height;
+  drawCrop();
+});
+cropCanvas.addEventListener("pointerup", () => { dragStart = null; });
+cropCanvas.addEventListener("pointercancel", () => { dragStart = null; });
+document.querySelector("#face-cancel").addEventListener("click", () => { faceModal.hidden = true; });
+faceConfirm.addEventListener("click", () => {
+  if (!faceImage) return;
+  // Render large and downsample so the transparent oval edge stays smooth.
+  const large = document.createElement("canvas");
+  large.width = CROP_WIDTH * 3;
+  large.height = CROP_HEIGHT * 3;
+  renderCrop(large.getContext("2d"));
+  const output = document.createElement("canvas");
+  output.width = CROP_WIDTH;
+  output.height = CROP_HEIGHT;
+  const context = output.getContext("2d");
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(large, 0, 0, CROP_WIDTH, CROP_HEIGHT);
+  const base64 = output.toDataURL("image/png").split(",")[1];
+  faceModal.hidden = true;
+  notifyUnity("OnFaceCaptured", base64);
+});
+
+window.FaceShootingBridge = { requestMotion, openFaceCapture, submitScore, loadLeaderboard, getAccessState: () => accessGranted, unityInstance: null };
+startButton.addEventListener("click", async () => { await requestMotion(); loadUnity(); });
+checkGate().catch(showError);
