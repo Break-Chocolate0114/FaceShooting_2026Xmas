@@ -160,11 +160,48 @@ function normalizeAngle(degrees) {
   return ((degrees + 180) % 360 + 360) % 360 - 180;
 }
 
+function multiplyQuaternion(a, b) {
+  return {
+    x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+    y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+  };
+}
+
+function axisQuaternion(axis, radians) {
+  const half = radians * .5;
+  const sine = Math.sin(half);
+  return { x: axis === "x" ? sine : 0, y: axis === "y" ? sine : 0,
+    z: axis === "z" ? sine : 0, w: Math.cos(half) };
+}
+
+// DeviceOrientation angles describe a device, not the rear camera. Convert the
+// complete orientation to the camera's forward direction before finding yaw/pitch.
+function rearCameraDirection(alpha, beta, gamma) {
+  const radians = Math.PI / 180;
+  let rotation = multiplyQuaternion(axisQuaternion("y", alpha * radians),
+    axisQuaternion("x", beta * radians));
+  rotation = multiplyQuaternion(rotation, axisQuaternion("z", -gamma * radians));
+  rotation = multiplyQuaternion(rotation, axisQuaternion("x", -Math.PI / 2));
+  const screenAngle = window.screen?.orientation?.angle ?? window.orientation ?? 0;
+  rotation = multiplyQuaternion(rotation, axisQuaternion("z", -screenAngle * radians));
+  const { x, y, z, w } = rotation;
+  const forwardX = -2 * (x * z + w * y);
+  const forwardY = -2 * (y * z - w * x);
+  const forwardZ = -1 + 2 * (x * x + y * y);
+  return {
+    yaw: Math.atan2(forwardX, -forwardZ) / radians,
+    pitch: Math.atan2(forwardY, Math.hypot(forwardX, forwardZ)) / radians
+  };
+}
+
 function onOrientation(event) {
-  if (event.alpha == null || event.beta == null) return;
-  if (!motionBase) motionBase = { yaw: event.alpha, pitch: event.beta };
-  const yaw = normalizeAngle(event.alpha - motionBase.yaw);
-  const pitch = Math.max(-90, Math.min(90, event.beta - motionBase.pitch));
+  if (event.alpha == null || event.beta == null || event.gamma == null) return;
+  const direction = rearCameraDirection(event.alpha, event.beta, event.gamma);
+  if (!motionBase) motionBase = direction;
+  const yaw = normalizeAngle(direction.yaw - motionBase.yaw);
+  const pitch = Math.max(-50, Math.min(50, direction.pitch - motionBase.pitch));
   notifyUnity("OnMotionUpdate", `${yaw.toFixed(2)},${pitch.toFixed(2)}`);
 }
 
@@ -175,8 +212,8 @@ async function requestMotion() {
       const result = await DeviceOrientationEvent.requestPermission();
       if (result !== "granted") throw new Error("動きの利用が許可されませんでした。タッチ操作で遊べます。");
     }
-    motionBase = null;
     if (!motionListenerAttached) {
+      motionBase = null;
       window.addEventListener("deviceorientation", onOrientation);
       motionListenerAttached = true;
     }
@@ -251,32 +288,54 @@ async function submitScore(json) {
 function askNickname() {
   if (resolveNickname) return Promise.reject(new Error("名前の入力中です。"));
   nicknameInput.value = "";
+  nicknameComposing = false;
+  nicknameCompositionEndedAt = -Infinity;
   nicknameModal.hidden = false;
-  nicknameInput.focus();
+  // iOS only opens the keyboard reliably after the player taps the native input.
+  if (!/iPhone|iPad|iPod/u.test(navigator.userAgent)) nicknameInput.focus({ preventScroll: true });
   return new Promise(resolve => { resolveNickname = resolve; });
 }
 
 function closeNickname(value) {
+  nicknameInput.blur();
   nicknameModal.hidden = true;
   const resolve = resolveNickname;
   resolveNickname = null;
   resolve?.(value);
 }
 
+let nicknameComposing = false;
+let nicknameCompositionEndedAt = -Infinity;
+// Register before Unity's loader so WebGL cannot consume native input/IME events.
+for (const type of ["keydown", "keyup", "keypress", "beforeinput", "input", "compositionstart", "compositionupdate", "compositionend"]) {
+  window.addEventListener(type, event => {
+    if (nicknameModal.hidden || (document.activeElement !== nicknameInput && event.target !== nicknameInput)) return;
+    if (type === "compositionstart") nicknameComposing = true;
+    if (type === "compositionend") {
+      nicknameComposing = false;
+      nicknameCompositionEndedAt = performance.now();
+    }
+    if (type === "keydown" && event.key === "Enter" && !event.isComposing && !nicknameComposing &&
+        event.keyCode !== 229 && performance.now() - nicknameCompositionEndedAt >= 150) {
+      event.preventDefault();
+      document.querySelector("#nickname-confirm").click();
+    }
+    event.stopImmediatePropagation();
+  }, true);
+}
 document.querySelector("#nickname-cancel").addEventListener("click", () => closeNickname(null));
 document.querySelector("#nickname-confirm").addEventListener("click", () => {
+  if (nicknameComposing) return;
   const name = nicknameInput.value.trim();
   if (name.length === 0) { nicknameInput.focus(); return; }
   closeNickname(name);
 });
-nicknameInput.addEventListener("keydown", event => {
-  if (event.key === "Enter" && !event.isComposing) document.querySelector("#nickname-confirm").click();
-});
-
-async function loadLeaderboard(controlMode) {
+async function loadLeaderboard(request) {
+  const [controlMode, requestIdText] = request.split("|");
+  const requestId = Number(requestIdText);
   try {
     if (!db || !currentUser || !(await hasEventAccess())) throw new Error("会場QRから入場してください。");
-    if (controlMode !== "motion" && controlMode !== "touch") throw new Error("操作モードが正しくありません。");
+    if ((controlMode !== "motion" && controlMode !== "touch") || !Number.isSafeInteger(requestId)) throw new Error("操作モードが正しくありません。");
     const result = await getDocs(query(scoreCollection(),
       where("controlMode", "==", controlMode),
       orderBy("score", "desc"),
@@ -285,8 +344,10 @@ async function loadLeaderboard(controlMode) {
       orderBy("createdAt", "asc"),
       limit(20)));
     const records = result.docs.map(item => ({ id: item.id, ...item.data(), createdAt: item.data().createdAt?.toDate?.().toISOString() ?? "" }));
-    notifyUnity("OnLeaderboardLoaded", JSON.stringify(records));
-  } catch (error) { showError(error); }
+    notifyUnity("OnLeaderboardLoaded", JSON.stringify({ mode: controlMode, requestId, entries: records }));
+  } catch (error) {
+    notifyUnity("OnLeaderboardLoaded", JSON.stringify({ mode: controlMode, requestId, error: errorMessage(error), entries: [] }));
+  }
 }
 
 const CROP_WIDTH = 256;

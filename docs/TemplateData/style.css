@@ -28,3 +28,5 @@
 .face-actions button{flex:1 1 7em;padding:.65rem .8rem}
 .secondary-button{background:#d6e8f6;color:#163e65}
 @media (max-height:700px){.face-preview{margin:.2rem auto}.crop-wrap{width:min(40vw,158px)}.crop-hint{margin:.25rem 0}.crop-controls{gap:.2rem;margin:.3rem auto}}
+
+#nickname-input{font-size:16px;-webkit-user-select:text;user-select:text;touch-action:auto;caret-color:#1b3350}#nickname-input:focus{outline:3px solid #ffb73e;outline-offset:2px}
