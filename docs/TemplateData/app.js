@@ -352,6 +352,17 @@ async function loadLeaderboard(request) {
 
 const CROP_WIDTH = 256;
 const CROP_HEIGHT = 320;
+// UV coordinates use the same bottom-left origin as FaceDeform.shader.
+const FACE_LANDMARKS = Object.freeze({
+  leftEye: Object.freeze({ u: 0.34, v: 0.58 }),
+  rightEye: Object.freeze({ u: 0.66, v: 0.58 }),
+  mouth: Object.freeze({ u: 0.50, v: 0.30 })
+});
+for (const [name, point] of Object.entries(FACE_LANDMARKS)) {
+  const guide = document.querySelector(`#guide-${name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`);
+  guide.setAttribute("cx", String(point.u * CROP_WIDTH));
+  guide.setAttribute("cy", String((1 - point.v) * CROP_HEIGHT));
+}
 
 function setFaceError(message = "") {
   faceError.textContent = message;
