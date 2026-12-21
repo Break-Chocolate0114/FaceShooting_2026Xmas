@@ -49,3 +49,16 @@ a{color:#24618a}
 #mentor-video{display:block;width:100%;max-height:55dvh;aspect-ratio:3/4;object-fit:cover;border:3px solid #8fbdd4;border-radius:18px;background:#0d1b2e}
 #mentor-status{min-height:2.5rem;font-weight:700}
 .loading.loading-error{display:block;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;padding:max(1.2rem,env(safe-area-inset-top)) 1rem max(1.2rem,env(safe-area-inset-bottom));font-size:.85rem;line-height:1.5}
+
+.debug-card{max-height:calc(100dvh - 2rem);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;text-align:left;padding:1.25rem}
+.debug-card h2{text-align:center}.debug-card h3{margin:1.2rem 0 .4rem;color:#244c6b}
+.debug-card p{margin:.45rem 0;font-size:.95rem}
+.debug-card label{display:block;font-weight:800;margin:.55rem 0 .3rem}
+.debug-card input{display:block;width:100%;font:inherit;font-size:18px;color:#17304e;background:white;padding:.65rem;border:2px solid #8fbdd4;border-radius:10px}
+.debug-actions{display:grid;grid-template-columns:1fr 1fr;gap:.65rem;margin:.65rem 0}
+.debug-actions button{min-height:52px;padding:.55rem .35rem;font-size:.92rem}
+#debug-status{min-height:2.7rem;color:#8f2434;font-weight:700}
+#debug-close{display:block;width:100%;margin-top:.5rem}
+
+@font-face{font-family:"Rounded Mplus 1c";src:url("RoundedMplus1c-Regular.ttf") format("truetype");font-display:swap}
+body,button,input{font-family:"Rounded Mplus 1c",system-ui,-apple-system,sans-serif}

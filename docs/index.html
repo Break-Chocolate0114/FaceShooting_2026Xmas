@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <meta name="theme-color" content="#101f3b">
   <title>サンタパニック</title>
-  <link rel="stylesheet" href="TemplateData/style.css?v=716237897411">
+  <link rel="stylesheet" href="TemplateData/style.css?v=b256c14ab561">
 </head>
 <body>
   <main id="gate" class="gate">
@@ -36,6 +36,29 @@
       <button id="mentor-close" type="button">閉じる</button>
     </div>
   </div>
+  <div id="debug-modal" class="modal" hidden>
+    <div class="modal-card debug-card">
+      <h2>管理・動作確認</h2>
+      <p>この試作では、入場した人が協力戦の設定を変更できます。</p>
+      <h3>この端末のメンター</h3>
+      <div class="debug-actions">
+        <button id="debug-unlock-all" type="button">全員解放</button>
+        <button id="debug-hide-all" type="button" class="secondary-button">全員隠す</button>
+      </div>
+      <h3>協力戦</h3>
+      <p id="debug-coop-state">設定を読み込み中…</p>
+      <label for="debug-goal">目標スコア</label>
+      <input id="debug-goal" type="number" min="1" max="1000000000" step="1" inputmode="numeric" value="1000000">
+      <div class="debug-actions">
+        <button data-debug-action="start" type="button">開始・再開</button>
+        <button data-debug-action="stop" type="button" class="secondary-button">停止</button>
+        <button data-debug-action="goal" type="button" class="secondary-button">目標を更新</button>
+        <button data-debug-action="reset" type="button" class="secondary-button">合計をリセット</button>
+      </div>
+      <p id="debug-status" role="status" aria-live="polite"></p>
+      <button id="debug-close" type="button" class="secondary-button">閉じる</button>
+    </div>
+  </div>
   <div id="nickname-modal" class="modal" hidden>
     <div class="modal-card">
       <h2>ランキングに登録</h2>
@@ -50,10 +73,10 @@
   </div>
   <script>
     window.FaceShootingUnityBuild = {
-      loaderUrl: "Build/docs.loader.js?v=81de0795d27c",
-      dataUrl: "Build/docs.data.unityweb?v=d1c1cb796811",
-      frameworkUrl: "Build/docs.framework.js.unityweb?v=c4fa112191eb",
-      codeUrl: "Build/docs.wasm.unityweb?v=00dcb5b5c196",
+      loaderUrl: "Build/docs.loader.js?v=a0bc22c82341",
+      dataUrl: "Build/docs.data.unityweb?v=27e35246587f",
+      frameworkUrl: "Build/docs.framework.js.unityweb?v=9ec8e2883696",
+      codeUrl: "Build/docs.wasm.unityweb?v=5d84644214fa",
       streamingAssetsUrl: "StreamingAssets",
       companyName: "DefaultCompany",
       productName: "SantaPanic",
@@ -61,6 +84,6 @@
     };
   </script>
   <script src="TemplateData/jsQR.js?v=9fe288a770b8"></script>
-  <script type="module" src="TemplateData/app.js?v=5e51a00bf8a6"></script>
+  <script type="module" src="TemplateData/app.js?v=defd3e6906f4"></script>
 </body>
 </html>
