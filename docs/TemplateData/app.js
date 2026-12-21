@@ -391,6 +391,14 @@ function mentorCodeFromUrl(value) {
   return new URLSearchParams(url.hash.slice(1)).get("mentor");
 }
 
+function mentorScanDimensions(width, height) {
+  // The entry code and mentor code share one QR. At 320 px, its small modules
+  // disappear whenever the card occupies only part of the camera view.
+  const scale = Math.min(1, 1280 / Math.max(width, height));
+  return { width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)) };
+}
+
 function removeMentorCodeFromUrl() {
   const url = new URL(location.href);
   const params = new URLSearchParams(url.hash.slice(1));
@@ -422,8 +430,11 @@ async function unlockMentor(rawCode) {
     removeMentorCodeFromUrl();
     return true;
   } catch (error) {
-    mentorStatus.textContent = errorMessage(error);
-    if (mentorModal.hidden) showError(error);
+    const message = error?.code === "permission-denied"
+      ? "メンターQRを読む権限がありません。Firestoreルールの公開を管理者に確認してください。"
+      : errorMessage(error);
+    mentorStatus.textContent = message;
+    if (mentorModal.hidden) showError(new Error(message));
     return false;
   } finally { mentorUnlockBusy = false; }
 }
@@ -446,39 +457,58 @@ function stopMentorScanner() {
 async function openMentorScanner() {
   if (scannerActive) return;
   mentorModal.hidden = false;
-  mentorStatus.textContent = "メンターのQRを枠に映してください。";
+  mentorStatus.textContent = "カメラを起動しています…";
   try {
     if (typeof window.jsQR !== "function") throw new Error("QR読み取り機能を読み込めませんでした。");
     scannerStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 640 } }, audio: false
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 },
+        height: { ideal: 1080 } }, audio: false
     });
     mentorVideo.srcObject = scannerStream;
     await mentorVideo.play();
     scannerActive = true;
+    mentorStatus.textContent = "メンターQRを画面中央に大きく映してください。";
     const scanCanvas = document.createElement("canvas");
     const context = scanCanvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("カメラ画像を読み取れませんでした。");
+    let scanCount = 0;
     const scan = async () => {
       if (!scannerActive) return;
-      if (mentorVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && mentorVideo.videoWidth > 0) {
-        scanCanvas.width = 320;
-        scanCanvas.height = Math.max(1, Math.round(320 * mentorVideo.videoHeight / mentorVideo.videoWidth));
-        context.drawImage(mentorVideo, 0, 0, scanCanvas.width, scanCanvas.height);
-        const pixels = context.getImageData(0, 0, scanCanvas.width, scanCanvas.height);
-        const result = window.jsQR(pixels.data, scanCanvas.width, scanCanvas.height);
-        if (result) {
-          try {
+      try {
+        if (mentorVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && mentorVideo.videoWidth > 0) {
+          // Alternate between the full view and an unscaled centre crop. The
+          // crop preserves enough pixels for a small printed QR near the guide.
+          const scanCentre = scanCount++ % 2 === 0;
+          const side = Math.min(mentorVideo.videoWidth, mentorVideo.videoHeight, 1280);
+          const size = scanCentre
+            ? { width: side, height: side }
+            : mentorScanDimensions(mentorVideo.videoWidth, mentorVideo.videoHeight);
+          if (scanCanvas.width !== size.width || scanCanvas.height !== size.height) {
+            scanCanvas.width = size.width;
+            scanCanvas.height = size.height;
+          }
+          if (scanCentre) context.drawImage(mentorVideo,
+            (mentorVideo.videoWidth - side) / 2, (mentorVideo.videoHeight - side) / 2,
+            side, side, 0, 0, side, side);
+          else context.drawImage(mentorVideo, 0, 0, size.width, size.height);
+          const pixels = context.getImageData(0, 0, size.width, size.height);
+          const result = window.jsQR(pixels.data, size.width, size.height);
+          if (result) {
             const rawCode = mentorCodeFromUrl(result.data);
             if (rawCode && (rawCode !== lastScannedCode || performance.now() - lastScanAt > 5000)) {
               lastScannedCode = rawCode;
               lastScanAt = performance.now();
+              mentorStatus.textContent = "QRを認識しました。登録を確認しています…";
               await unlockMentor(rawCode);
               if (!scannerActive) return;
             }
             else if (!rawCode) mentorStatus.textContent = "メンター用QRを映してください。";
-          } catch (error) { mentorStatus.textContent = errorMessage(error); }
+          }
         }
+      } catch (error) {
+        mentorStatus.textContent = errorMessage(error);
       }
-      scanTimer = setTimeout(scan, 130);
+      scanTimer = setTimeout(scan, 250);
     };
     scan();
   } catch (error) {
