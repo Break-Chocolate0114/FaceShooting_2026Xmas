@@ -48,6 +48,13 @@ function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+function showStartupError(error) {
+  const message = errorMessage(error);
+  const firstLine = message.split(/\r?\n/u)[0].slice(0, 300);
+  loading.classList.add("loading-error");
+  loading.textContent = `ゲームの起動に失敗しました。\n${firstLine}\n\n詳細:\n${error?.stack || message}`;
+}
+
 function showError(error) {
   const message = errorMessage(error);
   if (unityInstance) notifyUnity("OnBridgeError", message);
@@ -238,10 +245,10 @@ function loadUnity() {
       requestMentorState();
       loadCoopState(0);
     } catch (error) {
-      loading.textContent = `読み込みに失敗しました: ${errorMessage(error)}`;
+      showStartupError(error);
     }
   };
-  script.onerror = () => { loading.textContent = "ゲームの読み込みに失敗しました。"; };
+  script.onerror = () => showStartupError(new Error("WebGL の読み込みファイルを取得できませんでした。"));
   document.body.appendChild(script);
 }
 
