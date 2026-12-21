@@ -37,7 +37,6 @@ let auth;
 let db;
 let currentUser;
 let unityInstance;
-let motionBase;
 let motionListenerAttached = false;
 let faceImage;
 let cropOffset = { x: 0, y: 0 };
@@ -190,19 +189,21 @@ function rearCameraDirection(alpha, beta, gamma) {
   const forwardX = -2 * (x * z + w * y);
   const forwardY = -2 * (y * z - w * x);
   const forwardZ = -1 + 2 * (x * x + y * y);
-  return {
-    yaw: Math.atan2(forwardX, -forwardZ) / radians,
-    pitch: Math.atan2(forwardY, Math.hypot(forwardX, forwardZ)) / radians
-  };
+  const pitch = Math.atan2(forwardY, Math.hypot(forwardX, forwardZ)) / radians;
+  // Close to straight up/down, the camera forward has almost no horizontal
+  // component. Use the screen-top direction for a stable world-Y heading.
+  const upX = 2 * (x * y - w * z);
+  const upZ = 2 * (y * z + w * x);
+  const headingX = Math.abs(pitch) > 75 ? upX * (pitch < 0 ? 1 : -1) : forwardX;
+  const headingZ = Math.abs(pitch) > 75 ? upZ * (pitch < 0 ? 1 : -1) : forwardZ;
+  return { yaw: Math.atan2(headingX, -headingZ) / radians, pitch };
 }
 
 function onOrientation(event) {
   if (event.alpha == null || event.beta == null || event.gamma == null) return;
   const direction = rearCameraDirection(event.alpha, event.beta, event.gamma);
-  if (!motionBase) motionBase = direction;
-  const yaw = normalizeAngle(direction.yaw - motionBase.yaw);
-  const pitch = Math.max(-50, Math.min(50, direction.pitch - motionBase.pitch));
-  notifyUnity("OnMotionUpdate", `${yaw.toFixed(2)},${pitch.toFixed(2)}`);
+  // Unity recentres heading when the run begins. Pitch stays aligned to gravity.
+  notifyUnity("OnMotionUpdate", `${normalizeAngle(direction.yaw).toFixed(2)},${direction.pitch.toFixed(2)}`);
 }
 
 async function requestMotion() {
@@ -213,7 +214,6 @@ async function requestMotion() {
       if (result !== "granted") throw new Error("動きの利用が許可されませんでした。タッチ操作で遊べます。");
     }
     if (!motionListenerAttached) {
-      motionBase = null;
       window.addEventListener("deviceorientation", onOrientation);
       motionListenerAttached = true;
     }
@@ -352,16 +352,60 @@ async function loadLeaderboard(request) {
 
 const CROP_WIDTH = 256;
 const CROP_HEIGHT = 320;
+const INITIAL_FACE_ZOOM = 1.18;
 // UV coordinates use the same bottom-left origin as FaceDeform.shader.
 const FACE_LANDMARKS = Object.freeze({
   leftEye: Object.freeze({ u: 0.34, v: 0.58 }),
   rightEye: Object.freeze({ u: 0.66, v: 0.58 }),
   mouth: Object.freeze({ u: 0.50, v: 0.30 })
 });
-for (const [name, point] of Object.entries(FACE_LANDMARKS)) {
-  const guide = document.querySelector(`#guide-${name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`);
-  guide.setAttribute("cx", String(point.u * CROP_WIDTH));
-  guide.setAttribute("cy", String((1 - point.v) * CROP_HEIGHT));
+const faceLandmarks = {
+  leftEye: { ...FACE_LANDMARKS.leftEye },
+  rightEye: { ...FACE_LANDMARKS.rightEye },
+  mouth: { ...FACE_LANDMARKS.mouth }
+};
+const guideSvg = document.querySelector("#face-landmark-guide");
+function placeFaceGuides() {
+  for (const [name, point] of Object.entries(faceLandmarks)) {
+    const guide = document.querySelector(`#guide-${name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`);
+    guide.setAttribute("cx", String(point.u * CROP_WIDTH));
+    guide.setAttribute("cy", String((1 - point.v) * CROP_HEIGHT));
+    if (name !== "mouth") {
+      const touch = document.querySelector(`#touch-${name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`);
+      touch.setAttribute("cx", String(point.u * CROP_WIDTH));
+      touch.setAttribute("cy", String((1 - point.v) * CROP_HEIGHT));
+    }
+  }
+}
+function resetFaceGuides() {
+  faceLandmarks.leftEye = { ...FACE_LANDMARKS.leftEye };
+  faceLandmarks.rightEye = { ...FACE_LANDMARKS.rightEye };
+  placeFaceGuides();
+}
+placeFaceGuides();
+for (const name of ["leftEye", "rightEye"]) {
+  const guide = document.querySelector(`#touch-${name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`);
+  let activePointer = null;
+  guide.addEventListener("pointerdown", event => {
+    activePointer = event.pointerId;
+    guide.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  guide.addEventListener("pointermove", event => {
+    if (event.pointerId !== activePointer) return;
+    const rect = guideSvg.getBoundingClientRect();
+    const rawU = (event.clientX - rect.left) / rect.width;
+    const rawV = 1 - (event.clientY - rect.top) / rect.height;
+    const lower = name === "leftEye" ? .1 : faceLandmarks.leftEye.u + .08;
+    const upper = name === "leftEye" ? faceLandmarks.rightEye.u - .08 : .9;
+    faceLandmarks[name].u = Math.max(lower, Math.min(upper, rawU));
+    faceLandmarks[name].v = Math.max(.18, Math.min(.82, rawV));
+    placeFaceGuides();
+    event.preventDefault();
+  });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
+    guide.addEventListener(type, () => { activePointer = null; });
 }
 
 function setFaceError(message = "") {
@@ -422,7 +466,8 @@ async function loadFace(file) {
     faceImage?.close?.();
     faceImage = decoded;
     cropOffset = { x: 0, y: 0 };
-    cropZoom.value = "1";
+    resetFaceGuides();
+    cropZoom.value = String(INITIAL_FACE_ZOOM);
     cropRotation.value = "0";
     faceConfirm.disabled = false;
     drawCrop();
@@ -453,7 +498,8 @@ cropZoom.addEventListener("input", drawCrop);
 cropRotation.addEventListener("input", drawCrop);
 document.querySelector("#crop-reset").addEventListener("click", () => {
   cropOffset = { x: 0, y: 0 };
-  cropZoom.value = "1";
+  resetFaceGuides();
+  cropZoom.value = String(INITIAL_FACE_ZOOM);
   cropRotation.value = "0";
   drawCrop();
 });
@@ -484,7 +530,9 @@ faceConfirm.addEventListener("click", () => {
   context.drawImage(large, 0, 0, CROP_WIDTH, CROP_HEIGHT);
   const base64 = output.toDataURL("image/png").split(",")[1];
   faceModal.hidden = true;
-  notifyUnity("OnFaceCaptured", base64);
+  notifyUnity("OnFaceCaptured", JSON.stringify({ image: base64,
+    leftEyeU: faceLandmarks.leftEye.u, leftEyeV: faceLandmarks.leftEye.v,
+    rightEyeU: faceLandmarks.rightEye.u, rightEyeV: faceLandmarks.rightEye.v }));
 });
 
 window.FaceShootingBridge = { requestMotion, openFaceCapture, submitScore, loadLeaderboard, getAccessState: () => accessGranted, unityInstance: null };

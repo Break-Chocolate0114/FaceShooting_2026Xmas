@@ -21,6 +21,10 @@
 .crop-wrap canvas{display:block;width:100%;height:100%;touch-action:none}
 #face-landmark-guide{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
 #face-landmark-guide ellipse{fill:#fff5;stroke:#fffbe5;stroke-width:2;stroke-dasharray:6 5;opacity:.72;filter:drop-shadow(0 1px 2px #173e68)}
+#guide-left-eye,#guide-right-eye{stroke:#65efff!important;stroke-width:3!important}
+#face-landmark-guide .eye-touch-target{fill:transparent;stroke:none;pointer-events:all;cursor:grab;touch-action:none}
+#face-landmark-guide .eye-touch-target:active{cursor:grabbing}
+#face-landmark-guide #guide-face{fill:none;stroke:#6cf7ff;stroke-width:2;stroke-dasharray:10 6;opacity:.75}
 #guide-mouth{stroke:#ffe8a3!important}
 .crop-hint{margin:.5rem 0;color:#48627c;font-size:.87rem}
 .crop-controls{display:grid;gap:.5rem;width:min(100%,320px);margin:.65rem auto;text-align:left}

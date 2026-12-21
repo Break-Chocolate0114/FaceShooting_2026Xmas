@@ -41,15 +41,18 @@
         <div class="crop-wrap">
           <canvas id="crop-canvas" width="256" height="320"></canvas>
           <svg id="face-landmark-guide" viewBox="0 0 256 320" aria-hidden="true" focusable="false">
-            <ellipse id="guide-left-eye" rx="22" ry="10"></ellipse>
-            <ellipse id="guide-right-eye" rx="22" ry="10"></ellipse>
-            <ellipse id="guide-mouth" rx="30" ry="13"></ellipse>
+            <ellipse id="guide-face" cx="128" cy="160" rx="112" ry="145"></ellipse>
+            <ellipse id="guide-left-eye" rx="32" ry="18"></ellipse>
+            <ellipse id="guide-right-eye" rx="32" ry="18"></ellipse>
+            <ellipse id="guide-mouth" rx="43" ry="23"></ellipse>
+            <ellipse id="touch-left-eye" class="eye-touch-target" rx="43" ry="31"></ellipse>
+            <ellipse id="touch-right-eye" class="eye-touch-target" rx="43" ry="31"></ellipse>
           </svg>
         </div>
       </div>
-      <p class="crop-hint">写真を指で動かそう。目と口を線に合わせると表情が動きます。</p>
+      <p class="crop-hint">顔を枠に合わせ、左右の目の水色の輪を指で動かして位置を合わせよう。</p>
       <div class="crop-controls">
-        <label for="crop-zoom">大きさ <input id="crop-zoom" type="range" min="1" max="2.5" step="0.01" value="1"></label>
+        <label for="crop-zoom">大きさ <input id="crop-zoom" type="range" min="1" max="2.5" step="0.01" value="1.18"></label>
         <label for="crop-rotation">傾き <input id="crop-rotation" type="range" min="-30" max="30" step="1" value="0"></label>
       </div>
       <p id="face-error" class="face-error" role="alert" hidden></p>
