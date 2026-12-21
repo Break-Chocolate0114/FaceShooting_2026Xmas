@@ -1,4 +1,6 @@
 import { firebaseConfig, eventId, rulesetVersion } from "./firebase-config.js";
+import { cropTransform, fitFaceToOval, indicesFromConnections, largestFace,
+  moveEyeGuides, projectFaceParts } from "./face-auto-fit.mjs";
 
 let initializeApp, getAuth, onAuthStateChanged, signInAnonymously;
 let getFirestore, doc, getDoc, setDoc, serverTimestamp, collection, addDoc, query, where, orderBy, limit, getDocs;
@@ -28,6 +30,9 @@ const cropZoom = document.querySelector("#crop-zoom");
 const cropRotation = document.querySelector("#crop-rotation");
 const faceError = document.querySelector("#face-error");
 const faceConfirm = document.querySelector("#face-confirm");
+const faceStatus = document.querySelector("#face-status");
+const linkedEyesInput = document.querySelector("#link-eyes");
+const mouthWidthInput = document.querySelector("#mouth-width");
 const captureInput = document.querySelector("#capture-input");
 const photoInput = document.querySelector("#photo-input");
 const nicknameModal = document.querySelector("#nickname-modal");
@@ -355,36 +360,61 @@ const CROP_HEIGHT = 320;
 const INITIAL_FACE_ZOOM = 1.18;
 // UV coordinates use the same bottom-left origin as FaceDeform.shader.
 const FACE_LANDMARKS = Object.freeze({
-  leftEye: Object.freeze({ u: 0.34, v: 0.58 }),
-  rightEye: Object.freeze({ u: 0.66, v: 0.58 }),
-  mouth: Object.freeze({ u: 0.50, v: 0.30 })
+  leftEye: Object.freeze({ u: 0.34, v: 0.58, halfWidth: .13 }),
+  rightEye: Object.freeze({ u: 0.66, v: 0.58, halfWidth: .13 }),
+  mouth: Object.freeze({ u: 0.50, v: 0.30, halfWidth: .165 })
 });
 const faceLandmarks = {
   leftEye: { ...FACE_LANDMARKS.leftEye },
   rightEye: { ...FACE_LANDMARKS.rightEye },
   mouth: { ...FACE_LANDMARKS.mouth }
 };
+const guideOffsets = {
+  leftEye: { u: 0, v: 0 }, rightEye: { u: 0, v: 0 }, mouth: { u: 0, v: 0 }
+};
+let detectedFace = null;
+let baseFaceParts = FACE_LANDMARKS;
+let autoCrop = null;
+let mouthWidthOverride = null;
+let faceLoadVersion = 0;
+let landmarkerPromise = null;
 const guideSvg = document.querySelector("#face-landmark-guide");
+const guideId = name => name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
+const clampGuide = (value, low, high) => Math.max(low, Math.min(high, value));
 function placeFaceGuides() {
   for (const [name, point] of Object.entries(faceLandmarks)) {
-    const guide = document.querySelector(`#guide-${name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`);
+    const guide = document.querySelector(`#guide-${guideId(name)}`);
     guide.setAttribute("cx", String(point.u * CROP_WIDTH));
     guide.setAttribute("cy", String((1 - point.v) * CROP_HEIGHT));
-    if (name !== "mouth") {
-      const touch = document.querySelector(`#touch-${name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`);
-      touch.setAttribute("cx", String(point.u * CROP_WIDTH));
-      touch.setAttribute("cy", String((1 - point.v) * CROP_HEIGHT));
-    }
+    guide.setAttribute("rx", String(point.halfWidth * CROP_WIDTH));
+    const touch = document.querySelector(`#touch-${guideId(name)}`);
+    touch.setAttribute("cx", String(point.u * CROP_WIDTH));
+    touch.setAttribute("cy", String((1 - point.v) * CROP_HEIGHT));
   }
+  mouthWidthInput.value = String(faceLandmarks.mouth.halfWidth);
 }
-function resetFaceGuides() {
-  faceLandmarks.leftEye = { ...FACE_LANDMARKS.leftEye };
-  faceLandmarks.rightEye = { ...FACE_LANDMARKS.rightEye };
+function updateFaceGuides() {
+  baseFaceParts = detectedFace && faceImage
+    ? projectFaceParts(detectedFace.landmarks, detectedFace.groups,
+      faceImage.width, faceImage.height, faceTransform())
+    : FACE_LANDMARKS;
+  for (const name of ["leftEye", "rightEye", "mouth"]) {
+    const base = baseFaceParts[name];
+    const offset = guideOffsets[name];
+    faceLandmarks[name] = { u: clampGuide(base.u + offset.u, .08, .92),
+      v: clampGuide(base.v + offset.v, .15, .85), halfWidth: base.halfWidth };
+  }
+  faceLandmarks.mouth.halfWidth = mouthWidthOverride ?? baseFaceParts.mouth.halfWidth;
   placeFaceGuides();
 }
-placeFaceGuides();
-for (const name of ["leftEye", "rightEye"]) {
-  const guide = document.querySelector(`#touch-${name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`);
+function resetFaceGuides() {
+  for (const offset of Object.values(guideOffsets)) offset.u = offset.v = 0;
+  mouthWidthOverride = null;
+  updateFaceGuides();
+}
+updateFaceGuides();
+for (const name of ["leftEye", "rightEye", "mouth"]) {
+  const guide = document.querySelector(`#touch-${guideId(name)}`);
   let activePointer = null;
   guide.addEventListener("pointerdown", event => {
     activePointer = event.pointerId;
@@ -397,16 +427,31 @@ for (const name of ["leftEye", "rightEye"]) {
     const rect = guideSvg.getBoundingClientRect();
     const rawU = (event.clientX - rect.left) / rect.width;
     const rawV = 1 - (event.clientY - rect.top) / rect.height;
-    const lower = name === "leftEye" ? .1 : faceLandmarks.leftEye.u + .08;
-    const upper = name === "leftEye" ? faceLandmarks.rightEye.u - .08 : .9;
-    faceLandmarks[name].u = Math.max(lower, Math.min(upper, rawU));
-    faceLandmarks[name].v = Math.max(.18, Math.min(.82, rawV));
+    if (name === "mouth") {
+      faceLandmarks.mouth.u = clampGuide(rawU, .12, .88);
+      faceLandmarks.mouth.v = clampGuide(rawV, .12, .7);
+    } else {
+      const midline = (baseFaceParts.leftEye.u + baseFaceParts.rightEye.u) / 2;
+      const moved = moveEyeGuides(faceLandmarks, name, { u: rawU, v: rawV },
+        linkedEyesInput.checked, midline);
+      Object.assign(faceLandmarks.leftEye, moved.leftEye);
+      Object.assign(faceLandmarks.rightEye, moved.rightEye);
+    }
+    for (const part of ["leftEye", "rightEye", "mouth"]) {
+      guideOffsets[part].u = faceLandmarks[part].u - baseFaceParts[part].u;
+      guideOffsets[part].v = faceLandmarks[part].v - baseFaceParts[part].v;
+    }
     placeFaceGuides();
     event.preventDefault();
   });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
     guide.addEventListener(type, () => { activePointer = null; });
 }
+mouthWidthInput.addEventListener("input", () => {
+  mouthWidthOverride = Number(mouthWidthInput.value);
+  faceLandmarks.mouth.halfWidth = mouthWidthOverride;
+  placeFaceGuides();
+});
 
 function setFaceError(message = "") {
   faceError.textContent = message;
@@ -414,20 +459,10 @@ function setFaceError(message = "") {
 }
 
 function faceTransform() {
-  const radians = Number(cropRotation.value) * Math.PI / 180;
-  const cosine = Math.cos(radians);
-  const sine = Math.sin(radians);
-  // The ellipse must remain entirely inside the photo, even after rotation or dragging.
-  const reachX = Math.hypot(121 * cosine, 153 * sine);
-  const reachY = Math.hypot(121 * sine, 153 * cosine);
-  const scale = Math.max(2 * reachX / faceImage.width, 2 * reachY / faceImage.height) * Number(cropZoom.value);
-  const maxLocalX = Math.max(0, faceImage.width * scale / 2 - reachX);
-  const maxLocalY = Math.max(0, faceImage.height * scale / 2 - reachY);
-  const localX = Math.max(-maxLocalX, Math.min(maxLocalX, cosine * cropOffset.x + sine * cropOffset.y));
-  const localY = Math.max(-maxLocalY, Math.min(maxLocalY, -sine * cropOffset.x + cosine * cropOffset.y));
-  cropOffset.x = cosine * localX - sine * localY;
-  cropOffset.y = sine * localX + cosine * localY;
-  return { radians, scale };
+  const transform = cropTransform(faceImage.width, faceImage.height,
+    Number(cropZoom.value), Number(cropRotation.value), cropOffset);
+  cropOffset = transform.offset;
+  return transform;
 }
 
 function renderCrop(context) {
@@ -449,11 +484,47 @@ function renderCrop(context) {
   context.restore();
 }
 
-function drawCrop() { renderCrop(cropContext); }
+function drawCrop() { renderCrop(cropContext); updateFaceGuides(); }
+
+async function loadFaceLandmarker() {
+  if (!landmarkerPromise) {
+    landmarkerPromise = (async () => {
+      const { FaceLandmarker, FilesetResolver } = await import("./mediapipe/vision_bundle.mjs");
+      const fileset = await FilesetResolver.forVisionTasks(
+        new URL("./mediapipe/wasm", import.meta.url).href);
+      const detector = await FaceLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: new URL("./mediapipe/face_landmarker.task",
+          import.meta.url).href, delegate: "CPU" },
+        runningMode: "IMAGE", numFaces: 3, outputFaceBlendshapes: false
+      });
+      const groups = {
+        leftEye: indicesFromConnections(FaceLandmarker.FACE_LANDMARKS_LEFT_EYE),
+        rightEye: indicesFromConnections(FaceLandmarker.FACE_LANDMARKS_RIGHT_EYE),
+        mouth: indicesFromConnections(FaceLandmarker.FACE_LANDMARKS_LIPS),
+        oval: indicesFromConnections(FaceLandmarker.FACE_LANDMARKS_FACE_OVAL)
+      };
+      return { detector, groups };
+    })().catch(error => { landmarkerPromise = null; throw error; });
+  }
+  return landmarkerPromise;
+}
+
+async function detectPhoto(image) {
+  const { detector, groups } = await loadFaceLandmarker();
+  const reduced = document.createElement("canvas");
+  const factor = Math.min(1, 1024 / Math.max(image.width, image.height));
+  reduced.width = Math.max(1, Math.round(image.width * factor));
+  reduced.height = Math.max(1, Math.round(image.height * factor));
+  reduced.getContext("2d").drawImage(image, 0, 0, reduced.width, reduced.height);
+  const landmarks = largestFace(detector.detect(reduced).faceLandmarks, groups.oval);
+  if (!landmarks) throw new Error("Face not found.");
+  return { landmarks, groups };
+}
 
 async function loadFace(file) {
   if (!file) return;
   if (file.size > 12 * 1024 * 1024) { setFaceError("12MB以下の写真を選んでください。"); return; }
+  const version = ++faceLoadVersion;
   try {
     setFaceError();
     let decoded;
@@ -463,14 +534,39 @@ async function loadFace(file) {
     } else {
       decoded = await loadImageElement(file);
     }
+    if (version !== faceLoadVersion) { decoded.close?.(); return; }
     faceImage?.close?.();
     faceImage = decoded;
+    detectedFace = null;
+    autoCrop = null;
     cropOffset = { x: 0, y: 0 };
     resetFaceGuides();
     cropZoom.value = String(INITIAL_FACE_ZOOM);
     cropRotation.value = "0";
-    faceConfirm.disabled = false;
+    faceConfirm.disabled = true;
+    faceStatus.textContent = "顔を自動で調整しています…";
     drawCrop();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    try {
+      const detection = await detectPhoto(decoded);
+      if (version !== faceLoadVersion) return;
+      detectedFace = detection;
+      try {
+        autoCrop = fitFaceToOval(detection.landmarks, detection.groups,
+          decoded.width, decoded.height);
+        cropZoom.value = String(Math.round(autoCrop.zoom * 100) / 100);
+        cropRotation.value = String(Math.round(autoCrop.rotationDeg * 10) / 10);
+        cropOffset = { ...autoCrop.offset };
+        faceStatus.textContent = "自動で合わせました。必要なら写真やガイドを動かしてね。";
+      } catch {
+        faceStatus.textContent = "目と口は見つかりました。写真の位置は手で合わせてね。";
+      }
+    } catch {
+      if (version !== faceLoadVersion) return;
+      faceStatus.textContent = "顔を自動で見つけられませんでした。手で合わせてね。";
+    }
+    drawCrop();
+    faceConfirm.disabled = false;
   } catch (error) { setFaceError(errorMessage(error)); }
 }
 
@@ -497,10 +593,10 @@ photoInput.addEventListener("change", () => loadFace(photoInput.files?.[0]));
 cropZoom.addEventListener("input", drawCrop);
 cropRotation.addEventListener("input", drawCrop);
 document.querySelector("#crop-reset").addEventListener("click", () => {
-  cropOffset = { x: 0, y: 0 };
+  cropOffset = autoCrop ? { ...autoCrop.offset } : { x: 0, y: 0 };
+  cropZoom.value = String(autoCrop ? Math.round(autoCrop.zoom * 100) / 100 : INITIAL_FACE_ZOOM);
+  cropRotation.value = String(autoCrop ? Math.round(autoCrop.rotationDeg * 10) / 10 : 0);
   resetFaceGuides();
-  cropZoom.value = String(INITIAL_FACE_ZOOM);
-  cropRotation.value = "0";
   drawCrop();
 });
 cropCanvas.addEventListener("pointerdown", event => { dragStart = { x: event.clientX, y: event.clientY, offsetX: cropOffset.x, offsetY: cropOffset.y }; cropCanvas.setPointerCapture(event.pointerId); });
@@ -532,7 +628,11 @@ faceConfirm.addEventListener("click", () => {
   faceModal.hidden = true;
   notifyUnity("OnFaceCaptured", JSON.stringify({ image: base64,
     leftEyeU: faceLandmarks.leftEye.u, leftEyeV: faceLandmarks.leftEye.v,
-    rightEyeU: faceLandmarks.rightEye.u, rightEyeV: faceLandmarks.rightEye.v }));
+    rightEyeU: faceLandmarks.rightEye.u, rightEyeV: faceLandmarks.rightEye.v,
+    leftEyeHalfWidth: faceLandmarks.leftEye.halfWidth,
+    rightEyeHalfWidth: faceLandmarks.rightEye.halfWidth,
+    mouthU: faceLandmarks.mouth.u, mouthV: faceLandmarks.mouth.v,
+    mouthHalfWidth: faceLandmarks.mouth.halfWidth }));
 });
 
 window.FaceShootingBridge = { requestMotion, openFaceCapture, submitScore, loadLeaderboard, getAccessState: () => accessGranted, unityInstance: null };

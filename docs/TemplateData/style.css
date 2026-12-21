@@ -27,6 +27,8 @@
 #face-landmark-guide #guide-face{fill:none;stroke:#6cf7ff;stroke-width:2;stroke-dasharray:10 6;opacity:.75}
 #guide-mouth{stroke:#ffe8a3!important}
 .crop-hint{margin:.5rem 0;color:#48627c;font-size:.87rem}
+.guide-toggle{display:flex;align-items:center;justify-content:center;gap:.45rem;margin:.2rem auto;color:#264b69;font-size:.9rem;font-weight:700}
+.guide-toggle input{width:1.15rem;height:1.15rem;accent-color:#1f91c2}
 .crop-controls{display:grid;gap:.5rem;width:min(100%,320px);margin:.65rem auto;text-align:left}
 .crop-controls label{display:grid;grid-template-columns:3.8em 1fr;align-items:center;gap:.5rem;font-size:.95rem;font-weight:700}
 .crop-controls input[type=range]{width:100%;accent-color:#f37c2b;min-height:2rem}
