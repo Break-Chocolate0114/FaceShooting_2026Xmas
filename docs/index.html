@@ -3,74 +3,43 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-  <meta name="theme-color" content="#143761">
-  <title>顔シューティング</title>
+  <meta name="theme-color" content="#101f3b">
+  <title>サンタパニック</title>
   <link rel="stylesheet" href="TemplateData/style.css">
 </head>
 <body>
   <main id="gate" class="gate">
     <div class="gate-card">
-      <div class="gate-badge">FACE SHOOTING</div>
-      <h1>顔シューティング</h1>
+      <div class="gate-badge">SANTA PANIC</div>
+      <h1>サンタパニック</h1>
       <p id="gate-message">会場の入場QRから開いてください。</p>
       <ol class="how-to-play" aria-label="遊び方">
-        <li><strong>顔を撮る</strong> 写真を指で動かして位置を合わせよう</li>
+        <li><strong>メンターを集める</strong> メンターのQRを読み取って解放しよう</li>
         <li><strong>ねらう</strong> スマホを向けるか、画面を指で動かそう</li>
         <li><strong>発射！</strong> ボスは左右の腕から倒そう</li>
       </ol>
       <button id="start-button" hidden>ゲームを始める</button>
-      <small>撮影した顔は端末内で処理します。</small>
+      <small>メンターの解放情報はこの端末に保存します。<a href="TemplateData/THIRD_PARTY_NOTICES.html">使用素材・ライセンス</a></small>
     </div>
   </main>
   <main id="game" class="game" hidden>
     <div id="loading" class="loading">ゲームを読み込み中… <span id="progress">0%</span></div>
-    <canvas id="unity-canvas" aria-label="顔シューティングのゲーム画面"></canvas>
+    <canvas id="unity-canvas" aria-label="サンタパニックのゲーム画面"></canvas>
     <div id="rotate-hint" class="rotate-hint" aria-live="polite">スマホを縦にすると遊べます</div>
   </main>
-  <div id="face-modal" class="modal" hidden>
+  <div id="mentor-modal" class="modal" hidden>
     <div class="modal-card">
-      <h2>顔を用意しよう</h2>
-      <p>写真を選ぶと顔を自動で合わせます。あとから調整もできます。</p>
-      <div class="face-actions">
-        <button id="capture-button" type="button">カメラで撮る</button>
-        <button id="photo-button" type="button">写真を選ぶ</button>
-      </div>
-      <input id="capture-input" type="file" accept="image/*" capture="user" hidden>
-      <input id="photo-input" type="file" accept="image/*" hidden>
-      <div class="face-preview" aria-label="顔の仕上がりプレビュー">
-        <div class="crop-wrap">
-          <canvas id="crop-canvas" width="256" height="320"></canvas>
-          <svg id="face-landmark-guide" viewBox="0 0 256 320" aria-hidden="true" focusable="false">
-            <ellipse id="guide-face" cx="128" cy="160" rx="112" ry="145"></ellipse>
-            <ellipse id="guide-left-eye" rx="32" ry="18"></ellipse>
-            <ellipse id="guide-right-eye" rx="32" ry="18"></ellipse>
-            <ellipse id="guide-mouth" rx="43" ry="23"></ellipse>
-            <ellipse id="touch-left-eye" class="eye-touch-target" rx="43" ry="31"></ellipse>
-            <ellipse id="touch-right-eye" class="eye-touch-target" rx="43" ry="31"></ellipse>
-            <ellipse id="touch-mouth" class="eye-touch-target" rx="48" ry="31"></ellipse>
-          </svg>
-        </div>
-      </div>
-      <p id="face-status" class="crop-hint" role="status" aria-live="polite">写真を選んでね。</p>
-      <p class="crop-hint">写真・目・口の輪をドラッグして直せます。</p>
-      <label class="guide-toggle" for="link-eyes"><input id="link-eyes" type="checkbox" checked>左右の目を連動する</label>
-      <div class="crop-controls">
-        <label for="crop-zoom">大きさ <input id="crop-zoom" type="range" min="1" max="4" step="0.01" value="1.18"></label>
-        <label for="crop-rotation">傾き <input id="crop-rotation" type="range" min="-45" max="45" step="0.1" value="0"></label>
-        <label for="mouth-width">口の幅 <input id="mouth-width" type="range" min="0.065" max="0.25" step="0.005" value="0.165"></label>
-      </div>
-      <p id="face-error" class="face-error" role="alert" hidden></p>
-      <div class="face-actions">
-        <button id="face-cancel" type="button">戻る</button>
-        <button id="crop-reset" type="button" class="secondary-button">調整を戻す</button>
-        <button id="face-confirm" type="button" disabled>この顔で遊ぶ</button>
-      </div>
+      <h2>メンターQRを読み取る</h2>
+      <p>メンターにQRを見せてもらってね。</p>
+      <video id="mentor-video" autoplay muted playsinline aria-label="QR読み取り用カメラ"></video>
+      <p id="mentor-status" role="status" aria-live="polite"></p>
+      <button id="mentor-close" type="button">閉じる</button>
     </div>
   </div>
   <div id="nickname-modal" class="modal" hidden>
     <div class="modal-card">
       <h2>ランキングに登録</h2>
-      <p>公開されるのは名前とスコアなどの成績だけです。顔写真は送信しません。</p>
+      <p>公開されるのは名前とスコアなどの成績だけです。</p>
       <label for="nickname-input">ニックネーム</label>
       <input id="nickname-input" type="text" maxlength="12" autocomplete="nickname" inputmode="text" enterkeyhint="done" autocapitalize="off" spellcheck="false" lang="ja" placeholder="1〜12文字">
       <div class="face-actions">
@@ -87,10 +56,11 @@
       codeUrl: "Build/docs.wasm.unityweb",
       streamingAssetsUrl: "StreamingAssets",
       companyName: "DefaultCompany",
-      productName: "FaceShooting",
+      productName: "SantaPanic",
       productVersion: "0.1.0"
     };
   </script>
+  <script src="TemplateData/jsQR.js"></script>
   <script type="module" src="TemplateData/app.js"></script>
 </body>
 </html>

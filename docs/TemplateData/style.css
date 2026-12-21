@@ -12,30 +12,39 @@
 @media (orientation:landscape) and (max-height:600px){.rotate-hint{position:absolute;inset:0;z-index:4;display:grid;place-items:center;padding:2rem;background:#12365bf2;color:#fff;font-size:clamp(1.2rem,4vw,2rem);font-weight:900;text-align:center}}
 @media (max-height:700px){.gate-card{padding:1rem}.gate h1{margin:.4rem 0}.gate p{min-height:0;margin:.4rem 0}.how-to-play{margin:.5rem 0}.how-to-play li{margin:.3rem 0}}
 
-/* Face editor: a portrait oval inside a playful orange-and-blue shell. */
-.face-preview{position:relative;width:max-content;margin:.45rem auto;padding:.2rem 1.2rem}
-.face-preview::before,.face-preview::after{content:"";position:absolute;z-index:0;top:39%;width:2.2rem;height:4rem;background:linear-gradient(135deg,#6ce1fa,#237bc4 62%,#18477c);border:3px solid #123f70;box-shadow:0 .25rem 0 #0a3158;clip-path:polygon(0 0,100% 14%,82% 100%,8% 74%)}
-.face-preview::before{left:-.55rem;transform:rotate(-15deg)}
-.face-preview::after{right:-.55rem;transform:scaleX(-1) rotate(-15deg)}
-.crop-wrap{position:relative;z-index:1;width:min(49vw,190px);aspect-ratio:4/5;margin:auto;overflow:hidden;border:6px solid #ffae31;border-radius:50%;background:repeating-conic-gradient(#dfebf5 0% 25%,#f5f9fc 0% 50%) 50%/20px 20px;box-shadow:0 0 0 3px #173e68,0 9px 0 #102f57,0 16px 28px #123b6b55;touch-action:none}
-.crop-wrap canvas{display:block;width:100%;height:100%;touch-action:none}
-#face-landmark-guide{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
-#face-landmark-guide ellipse{fill:#fff5;stroke:#fffbe5;stroke-width:2;stroke-dasharray:6 5;opacity:.72;filter:drop-shadow(0 1px 2px #173e68)}
-#guide-left-eye,#guide-right-eye{stroke:#65efff!important;stroke-width:3!important}
-#face-landmark-guide .eye-touch-target{fill:transparent;stroke:none;pointer-events:all;cursor:grab;touch-action:none}
-#face-landmark-guide .eye-touch-target:active{cursor:grabbing}
-#face-landmark-guide #guide-face{fill:none;stroke:#6cf7ff;stroke-width:2;stroke-dasharray:10 6;opacity:.75}
-#guide-mouth{stroke:#ffe8a3!important}
-.crop-hint{margin:.5rem 0;color:#48627c;font-size:.87rem}
-.guide-toggle{display:flex;align-items:center;justify-content:center;gap:.45rem;margin:.2rem auto;color:#264b69;font-size:.9rem;font-weight:700}
-.guide-toggle input{width:1.15rem;height:1.15rem;accent-color:#1f91c2}
-.crop-controls{display:grid;gap:.5rem;width:min(100%,320px);margin:.65rem auto;text-align:left}
-.crop-controls label{display:grid;grid-template-columns:3.8em 1fr;align-items:center;gap:.5rem;font-size:.95rem;font-weight:700}
-.crop-controls input[type=range]{width:100%;accent-color:#f37c2b;min-height:2rem}
-.face-error{color:#b3261e;font-weight:700;font-size:.9rem}
-.face-actions{flex-wrap:wrap}
-.face-actions button{flex:1 1 7em;padding:.65rem .8rem}
-.secondary-button{background:#d6e8f6;color:#163e65}
-@media (max-height:700px){.face-preview{margin:.2rem auto}.crop-wrap{width:min(40vw,158px)}.crop-hint{margin:.25rem 0}.crop-controls{gap:.2rem;margin:.3rem auto}}
-
 #nickname-input{font-size:16px;-webkit-user-select:text;user-select:text;touch-action:auto;caret-color:#1b3350}#nickname-input:focus{outline:3px solid #ffb73e;outline-offset:2px}
+
+/* Santa Panic: calm winter-night framing around the game and native dialogs. */
+:root{background:#101f3b;color:#f8fdff}
+.gate{background:
+  radial-gradient(circle at 12% 15%,#e6f7ff 0 1px,transparent 2px),
+  radial-gradient(circle at 83% 31%,#e6f7ff 0 2px,transparent 3px),
+  radial-gradient(circle at 29% 75%,#d8efff 0 1px,transparent 2px),
+  radial-gradient(circle at 55% 10%,#e6f7ff 0 1px,transparent 2px),
+  linear-gradient(170deg,#0e1831 0%,#19365c 62%,#44718a 100%);
+  background-size:110px 125px,160px 190px,130px 180px,210px 240px,auto}
+.gate-card,.modal-card{border:3px solid #d8f5ff;background:linear-gradient(155deg,#f9feff,#e7f3f8);box-shadow:0 14px 0 #6996ad55,0 22px 55px #07162dbc;color:#163451}
+.gate{justify-content:center}
+.gate{background:linear-gradient(#0c193447,#10233a63),url("SnowNight.png") center center/cover no-repeat #101f3b}
+.gate-card{position:relative;overflow:hidden;min-width:0;max-width:min(100%,400px);margin:auto 0}
+.gate-card::before{content:"";position:absolute;inset:0 0 auto;height:12px;background:radial-gradient(ellipse 20px 13px at 20px 0,#fff 98%,transparent 100%) 0 0/38px 14px repeat-x;pointer-events:none}
+.gate-badge{background:#204c69;color:#e8faff;border:1px solid #a6d9eb;font-weight:800;letter-spacing:.12em}
+.gate h1{color:#ad293d;text-shadow:1px 2px #fff;font-weight:900;letter-spacing:.04em}
+.gate p,.modal-card p{line-height:1.6}
+.how-to-play li{background:#f1f8fb;border:1px solid #c7dce8}
+.how-to-play li::before{background:#b72e40;box-shadow:0 2px 0 #752034}
+.how-to-play strong{color:#183d58}
+button{position:relative;border-radius:16px;color:#fff;background:linear-gradient(#d94b55,#a72337);border:2px solid #812139;box-shadow:0 4px 0 #651a2a,0 7px 13px #07162d35;text-shadow:0 1px #661827}
+button::before{content:"";position:absolute;inset:0 8px auto;height:8px;border-radius:0 0 9px 9px;background:#f5ffffeb;pointer-events:none}
+button:focus-visible{outline:3px solid #51b7df;outline-offset:4px}
+button:active:not(:disabled){transform:translateY(3px);box-shadow:0 1px 0 #651a2a}
+button:disabled{opacity:.5;box-shadow:none}
+.secondary-button,#face-cancel,#nickname-cancel,#crop-reset{background:linear-gradient(#547e9a,#244c6b);border-color:#153d5a;box-shadow:0 4px 0 #13314d;text-shadow:0 1px #183d58}
+.modal{background:#081426e8}
+.modal-card h2{color:#aa293e}
+.crop-wrap{border-color:#dceff7;box-shadow:0 0 0 3px #426f8c,0 9px 0 #20425d,0 16px 28px #102f5755}
+.loading{background:#101f3b}
+.rotate-hint{background:#101f3bf2}
+a{color:#24618a}
+#mentor-video{display:block;width:100%;max-height:55dvh;aspect-ratio:3/4;object-fit:cover;border:3px solid #8fbdd4;border-radius:18px;background:#0d1b2e}
+#mentor-status{min-height:2.5rem;font-weight:700}
