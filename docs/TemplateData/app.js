@@ -556,6 +556,16 @@ function debugMentors(unlock) {
   } catch (error) { debugStatus.textContent = errorMessage(error); }
 }
 
+function debugUnlockAllProfiles() {
+  const state = readMentorState();
+  state.unlocked = [...new Set([...state.unlocked, ...debugMentorIds])];
+  state.played = [...new Set([...state.played, ...debugMentorIds])];
+  try {
+    saveMentorState(state);
+    debugStatus.textContent = "この端末で全メンターのプロフィールを解放しました。";
+  } catch (error) { debugStatus.textContent = errorMessage(error); }
+}
+
 async function changeCoopConfig(action) {
   if (debugBusy) return;
   if (action === "reset" && !window.confirm("協力戦の表示合計を0から始めます。以前の記録は残ります。続けますか？")) return;
@@ -632,6 +642,7 @@ async function submitCoopRun(json) {
 document.querySelector("#mentor-close").addEventListener("click", stopMentorScanner);
 document.querySelector("#debug-close").addEventListener("click", () => { debugModal.hidden = true; });
 document.querySelector("#debug-unlock-all").addEventListener("click", () => debugMentors(true));
+document.querySelector("#debug-profile-all").addEventListener("click", debugUnlockAllProfiles);
 document.querySelector("#debug-hide-all").addEventListener("click", () => debugMentors(false));
 for (const button of debugModal.querySelectorAll("[data-debug-action]"))
   button.addEventListener("click", () => changeCoopConfig(button.dataset.debugAction));
