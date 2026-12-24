@@ -1,7 +1,7 @@
 import { firebaseConfig, eventId, rulesetVersion } from "./firebase-config.js";
 
 let initializeApp, getAuth, onAuthStateChanged, signInAnonymously;
-let getFirestore, doc, getDoc, setDoc, runTransaction, serverTimestamp, collection, addDoc, query, where, orderBy, limit, getDocs, getAggregateFromServer, sum;
+let getFirestore, doc, getDoc, setDoc, serverTimestamp, collection, addDoc, query, where, orderBy, limit, getDocs, getAggregateFromServer, sum;
 
 async function loadFirebaseSdk() {
   const [app, authSdk, firestoreSdk] = await Promise.all([
@@ -11,7 +11,7 @@ async function loadFirebaseSdk() {
   ]);
   ({ initializeApp } = app);
   ({ getAuth, onAuthStateChanged, signInAnonymously } = authSdk);
-  ({ getFirestore, doc, getDoc, setDoc, runTransaction, serverTimestamp, collection, addDoc, query, where, orderBy, limit, getDocs, getAggregateFromServer, sum } = firestoreSdk);
+  ({ getFirestore, doc, getDoc, setDoc, serverTimestamp, collection, addDoc, query, where, orderBy, limit, getDocs, getAggregateFromServer, sum } = firestoreSdk);
 }
 
 const gate = document.querySelector("#gate");
@@ -24,10 +24,6 @@ const canvas = document.querySelector("#unity-canvas");
 const mentorModal = document.querySelector("#mentor-modal");
 const mentorVideo = document.querySelector("#mentor-video");
 const mentorStatus = document.querySelector("#mentor-status");
-const debugModal = document.querySelector("#debug-modal");
-const debugStatus = document.querySelector("#debug-status");
-const debugGoal = document.querySelector("#debug-goal");
-const debugCoopState = document.querySelector("#debug-coop-state");
 const nicknameModal = document.querySelector("#nickname-modal");
 const nicknameInput = document.querySelector("#nickname-input");
 
@@ -519,87 +515,6 @@ async function openMentorScanner() {
 }
 
 const coopConfigRef = () => doc(db, "events", eventId, "coop", "config");
-let debugMentorIds = [];
-let debugBusy = false;
-
-async function refreshDebugCoopState() {
-  const snapshot = await getDoc(coopConfigRef());
-  const config = snapshot.data();
-  const enabled = config?.enabled === true;
-  const canEdit = config?.debugControlsEnabled !== false;
-  debugCoopState.textContent = snapshot.exists()
-    ? `${enabled ? "実施中" : "停止中"}・集計ID: ${config.seasonId || "未設定"}`
-    : "未開始。開始ボタンで集計を作ります。";
-  if (Number.isSafeInteger(config?.goalScore)) debugGoal.value = String(config.goalScore);
-  for (const button of debugModal.querySelectorAll("[data-debug-action]"))
-    button.disabled = !canEdit;
-  if (!canEdit) debugStatus.textContent = "この端末からの協力戦設定変更は終了しています。";
-}
-
-async function openDebugPanel(idsCsv) {
-  debugMentorIds = idsCsv.split(",").filter(id => /^[a-z0-9][a-z0-9-]{0,39}$/u.test(id));
-  debugModal.hidden = false;
-  debugStatus.textContent = "";
-  try {
-    await ensureFirebaseReady();
-    await refreshDebugCoopState();
-  } catch (error) { debugStatus.textContent = errorMessage(error); }
-}
-
-function debugMentors(unlock) {
-  const state = readMentorState();
-  state.unlocked = unlock ? [...debugMentorIds] : [];
-  if (!unlock) state.played = [];
-  try {
-    saveMentorState(state);
-    debugStatus.textContent = unlock ? "この端末で全メンターを解放しました。" : "この端末の解放をすべて隠しました。";
-  } catch (error) { debugStatus.textContent = errorMessage(error); }
-}
-
-function debugUnlockAllProfiles() {
-  const state = readMentorState();
-  state.unlocked = [...new Set([...state.unlocked, ...debugMentorIds])];
-  state.played = [...new Set([...state.played, ...debugMentorIds])];
-  try {
-    saveMentorState(state);
-    debugStatus.textContent = "この端末で全メンターのプロフィールを解放しました。";
-  } catch (error) { debugStatus.textContent = errorMessage(error); }
-}
-
-async function changeCoopConfig(action) {
-  if (debugBusy) return;
-  if (action === "reset" && !window.confirm("協力戦の表示合計を0から始めます。以前の記録は残ります。続けますか？")) return;
-  debugBusy = true;
-  debugStatus.textContent = "設定を保存しています…";
-  try {
-    if (!accessGranted || !db || !currentUser || !(await hasEventAccess()))
-      throw new Error("会場QRから入場してください。");
-    const proposedGoal = Number(debugGoal.value);
-    if (action === "goal" && (!Number.isSafeInteger(proposedGoal) || proposedGoal < 1 || proposedGoal > 1000000000))
-      throw new Error("目標スコアは1～10億の整数にしてください。");
-    await runTransaction(db, async transaction => {
-      const reference = coopConfigRef();
-      const snapshot = await transaction.get(reference);
-      const previous = snapshot.data() || {};
-      if (previous.debugControlsEnabled === false)
-        throw new Error("協力戦の管理操作は終了しています。");
-      const oldSeason = typeof previous.seasonId === "string" && /^[a-z0-9-]{1,40}$/u.test(previous.seasonId)
-        ? previous.seasonId : "xmas-" + crypto.randomUUID().slice(0, 12);
-      const seasonId = action === "reset" ? "xmas-" + crypto.randomUUID().slice(0, 12) : oldSeason;
-      const goalScore = action === "goal" ? proposedGoal
-        : Number.isSafeInteger(previous.goalScore) && previous.goalScore > 0 ? previous.goalScore : 1000000;
-      transaction.set(reference, {
-        enabled: action === "start" ? true : action === "stop" ? false : previous.enabled === true,
-        goalScore, seasonId, debugControlsEnabled: true
-      });
-    });
-    debugStatus.textContent = action === "reset" ? "合計を0から始めました。" : "協力戦の設定を保存しました。";
-    await refreshDebugCoopState();
-    await loadCoopState(0);
-  } catch (error) { debugStatus.textContent = errorMessage(error); }
-  finally { debugBusy = false; }
-}
-
 async function loadCoopState(requestId) {
   const response = { requestId, enabled: false, goalScore: 0, totalScore: 0, error: "" };
   try {
@@ -640,14 +555,8 @@ async function submitCoopRun(json) {
 }
 
 document.querySelector("#mentor-close").addEventListener("click", stopMentorScanner);
-document.querySelector("#debug-close").addEventListener("click", () => { debugModal.hidden = true; });
-document.querySelector("#debug-unlock-all").addEventListener("click", () => debugMentors(true));
-document.querySelector("#debug-profile-all").addEventListener("click", debugUnlockAllProfiles);
-document.querySelector("#debug-hide-all").addEventListener("click", () => debugMentors(false));
-for (const button of debugModal.querySelectorAll("[data-debug-action]"))
-  button.addEventListener("click", () => changeCoopConfig(button.dataset.debugAction));
 window.FaceShootingBridge = { requestMotion, submitScore, loadLeaderboard,
-  requestMentorState, openMentorScanner, openDebugPanel, markMentorPlayed, loadCoopState, submitCoopRun,
+  requestMentorState, openMentorScanner, markMentorPlayed, loadCoopState, submitCoopRun,
   getAccessState: () => accessGranted, unityInstance: null };
 startButton.addEventListener("click", async () => { await requestMotion(); loadUnity(); });
 let gateCheckQueue = Promise.resolve();
