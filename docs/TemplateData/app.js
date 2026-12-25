@@ -516,11 +516,15 @@ async function openMentorScanner() {
 
 const coopConfigRef = () => doc(db, "events", eventId, "coop", "config");
 async function loadCoopState(requestId) {
-  const response = { requestId, enabled: false, goalScore: 0, totalScore: 0, error: "" };
+  const response = { requestId, enabled: false, isOpenMentor: false,
+    showCoopFooterButton: true,
+    goalScore: 0, totalScore: 0, error: "" };
   try {
     if (!db || !currentUser || !(await hasEventAccess())) throw new Error("会場QRから入場してください。");
     const snapshot = await getDoc(coopConfigRef());
     const config = snapshot.data();
+    response.isOpenMentor = snapshot.exists() && config.isOpenMentor === true;
+    response.showCoopFooterButton = !snapshot.exists() || config.showCoopFooterButton !== false;
     if (snapshot.exists() && config.enabled === true &&
         Number.isSafeInteger(config.goalScore) && config.goalScore > 0 &&
         typeof config.seasonId === "string" && /^[a-z0-9-]{1,40}$/u.test(config.seasonId)) {
